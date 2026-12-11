@@ -22,8 +22,8 @@ Sources are listed in priority order within a cell. The first one holding a non-
 |---|---|---|---|
 | Title | `©alb`, `©nam` | `TALB`, `TIT2` | `metadata.title` |
 | Subtitle | `©st3`, `----:SUBTITLE` | `TIT3` | `metadata.subtitle` |
-| Authors | `aART`, `©ART` | `TPE2`, `TPE1` | `metadata.author` |
-| Narrators | `©nrt`, `©wrt` | `TXXX:NARRATOR`, `TCOM` | `metadata.narrator` |
+| Authors | `©ART` or `aART`, see [Authors](#authors) | `TPE1` or `TPE2`, see [Authors](#authors) | `metadata.author` |
+| Narrators | `©nrt`, `©wrt` | `TXXX:NARRATOR`, `TXXX:PERFORMER`, `TCOM` | `metadata.narrator` |
 | Series | `©mvn`, `----:SERIES` | `MVNM`, `TXXX:SERIES` | `metadata.belongsTo.series[].name` |
 | Series position | `©mvi`, `----:SERIES-PART` | `MVIN`, `TXXX:SERIES-PART` | `metadata.belongsTo.series[].position` |
 | Publisher | `©pub` | `TPUB` | `metadata.publisher` |
@@ -38,8 +38,8 @@ Sources are listed in priority order within a cell. The first one holding a non-
 Notes on the choices. The tools and guides named here are listed in [Sources](#sources).
 
 - **Title.** The Plex Audiobook Guide and beets-audible write the book title to the album. The Plex Audiobook Guide keeps the track title for the chapter title, and Audiobook authoring on macOS for the title with its sequence number. The album therefore comes first.
-- **Authors.** The Plex Audiobook Guide and beets-audible write the artist as "Author, Narrator" and the album artist as the author alone. The album artist therefore comes first, and the two are not merged.
-- **Narrators.** Audiobookshelf reads the narrator from the composer tag. The Plex Audiobook Guide, beets-audible and Audiobook authoring on macOS write it there. An explicit narrator tag wins when present: Mp3tag maps its `NARRATOR` field to the `©nrt` atom in MP4 and, having no ID3 frame for it, to a `TXXX:NARRATOR` frame.
+- **Authors.** Most tools and guides write the authors to the artist: Audiobookshelf, tone, Audiobook authoring on macOS and the APLN guidelines. The album artist is less reliable: tone leaves it out, and the APLN guidelines and Audiobook Builder (by default) put the narrator there. The Plex Audiobook Guide and beets-audible, by default, write the artist as the album artist followed by `, ` and the narrators. The artist therefore comes first, unless it extends the album artist. The two are never merged.
+- **Narrators.** Audiobookshelf reads the narrator from the composer tag. The Plex Audiobook Guide, beets-audible and Audiobook authoring on macOS write it there. An explicit narrator tag wins when present: Mp3tag maps its `NARRATOR` field to the `©nrt` atom in MP4 and, having no ID3 frame for it, to a `TXXX:NARRATOR` frame. `TXXX:PERFORMER` comes next, as the Vorbis comment recommendations define `PERFORMER` as the reader of an audiobook. The APLN guidelines put the audio technician in the composer, but the audiobook tools named here write the narrator there.
 - **Series.** The Plex Audiobook Guide and beets-audible write the series to both the movement tags and the `SERIES` / `SERIES-PART` pair. A series name without a position is valid.
 - **Subtitle.** FFmpeg reads the `©st3` atom as the subtitle. Mp3tag has no MP4 atom for its `SUBTITLE` field and writes the freeform atom instead.
 - **Date.** `metadata.published` is the release of the audiobook. In ID3v2.4, `TDRL` is the release time and `TDRC` the recording time, so `TDRL` comes first. `TYER` is the ID3v2.3 year. The ID3v2.3 day and month (`TDAT`) are not read.
@@ -134,12 +134,12 @@ A package with a chaptered M4B followed by a plain MP3:
 | Book metadata with one value (title, subtitle, description, date, ISBN, sort title) | The first value found, following the reading order. |
 | Book metadata with several values (authors, narrators, publishers, genres, languages, series) | The distinct values of all the files, following the reading order. |
 
-The priority between the sources of a field applies across the whole package, not inside each file. For each field, use the highest priority source that has a value in any file, and combine only the values of that source.
+The priority between the sources of a field applies across the whole package, not inside each file. For each field, use the highest priority source that has a value in any file, and combine only the values of that source. The authors follow their own rule, described in [Authors](#authors).
 
 | Files | Result |
 |---|---|
 | File 1 has only `©nam` "Part 1". File 2 has `©alb` "The Book". | Title "The Book" |
-| File 1 has `aART` "Jane". File 2 has no `aART`, and `©ART` "Jane, Nora". | Authors "Jane" |
+| File 1 has `©nrt` "Nora". File 2 has no `©nrt`, and `©wrt` "Sam". | Narrators "Nora" |
 
 This requires reading each file into format-neutral tags (album, title, artist, album artist, composer, narrator, and so on) and resolving the roles only once all the files are read.
 
@@ -150,14 +150,37 @@ Reading policy:
 - A file whose metadata cannot be interpreted (unknown format, corrupt tags) is kept as a link with `href` and `type`.
 - A failure to access the content (file system, network, cancellation) fails the parsing, so that the host app can retry instead of storing an incomplete publication.
 
+### Authors
+
+The authors come from either the artist (`©ART`, `TPE1`) or the album artist (`aART`, `TPE2`), chosen once for the whole package:
+
+1. If only one of the two tags has a value in the package, use it.
+2. Otherwise, use the album artist when each artist value equals an album artist value of the package, or starts with one followed by a comma. Use the artist in every other case.
+
+The comparison is case-sensitive. It runs on the decoded and trimmed value of each tag in each file, with the contributors of one tag joined with `, `: several native values, or ID3 values split on `/`.
+
+| Artist | Album artist | Authors | Convention or reason |
+|---|---|---|---|
+| `Jane Author, Nora Narrator` | `Jane Author` | `Jane Author` | Plex Audiobook Guide, beets-audible |
+| `Jane Author, Jane Author` | `Jane Author` | `Jane Author` | Self-narrated book with the Plex Audiobook Guide or beets-audible, which keep the duplicate name |
+| `Jane Author,` | `Jane Author` | `Jane Author` | Book without a narrator with the Plex Audiobook Guide or beets-audible, which always add `, ` |
+| `Jane Author` | `Jane Author` | `Jane Author` | Audiobookshelf, Audible files |
+| `Jane Author` | `Nora Narrator` | `Jane Author` | APLN guidelines, Audiobook Builder by default |
+| `Jane Author` | none | `Jane Author` | tone |
+| `Jane Austen` | `Jane` | `Jane Austen` | The album artist must be followed by a comma |
+| `Jane Author, Sam Author` | `Jane Author` | `Jane Author` | Known limitation: the main author in the album artist, as suggested in the mutagen issue, loses the co-authors |
+
+With the APLN layout, the narrator held in the album artist is not read.
+
 ## Value decoding
 
 | Value | Rule |
 |---|---|
-| Blank values | A value that is empty or only whitespace is treated as missing. |
+| Trimming | Every value is trimmed before any other rule applies. Trimming removes the whitespace and the U+FEFF character (zero-width no-break space, also used as BOM) at both ends. U+FEFF is not whitespace in Unicode, so some trim functions keep it, such as Go's `strings.TrimSpace`. |
+| Blank values | A value that is empty after trimming is treated as missing. |
 | Freeform atom and `TXXX` names | Matched case-insensitively. |
 | Authors, narrators, publisher | One contributor per native value: several `data` atoms in one MP4 atom, or ID3v2.4 values separated by a null character. |
-| `/` in ID3 values | Split on `/` the values of the ID3 frames feeding a field with several values: `TPE1`, `TPE2`, `TCOM`, `TXXX:NARRATOR`, `TPUB` and `TLAN`. Do it whatever the ID3 version, then trim each part and drop the empty ones. ID3v2.3 defines `/` as the separator for `TPE1` and `TCOM`. For the other frames it comes from mutagen, which by default joins the values of any text frame with `/` when saving ID3v2.3: two publishers are written as `A/B`. |
+| `/` in ID3 values | Split on `/` the values of the ID3 frames feeding a field with several values: `TPE1`, `TPE2`, `TCOM`, `TXXX:NARRATOR`, `TXXX:PERFORMER`, `TPUB` and `TLAN`. Do it whatever the ID3 version, then trim each part and drop the empty ones. ID3v2.3 defines `/` as the separator for `TPE1` and `TCOM`. For the other frames it comes from mutagen, which by default joins the values of any text frame with `/` when saving ID3v2.3: two publishers are written as `A/B`. |
 | Other punctuation | A contributor is never split on commas, semicolons or `&`. An MP4 value is never split, not even on `/`. A title or a series name is never split. |
 | Genres | Split on `;` and `/` (which covers `//`), then trim each part and drop the empty ones. Each part is one subject. |
 | `TCON` | May hold references to the ID3v1 genre list: `(17)` in ID3v2.3, where several of them may precede a name as in `(12)(101)Fantasy`, and `17` in ID3v2.4. `RX` and `CR` are references too. Ignore the references and keep the name. A name starting with a parenthesis is escaped as `((name)`. |
@@ -167,7 +190,7 @@ Reading policy:
 | ISBN | Strip spaces and hyphens. If the result is a valid ISBN-10 or ISBN-13, including its check digit, write `urn:isbn:<value>`; otherwise ignore it. An ISBN-10 may end with `X`. |
 | `COMM` | Use the frame whose description is empty. A `COMM` frame with a description may hold technical data: iTunes stores its normalization settings in one described as `iTunNORM`. |
 | Bitrate | The manifest expects kbps. Divide a value in bits per second by 1000. |
-| ID3 text frames | First byte is the encoding: `0` ISO-8859-1, `1` UTF-16 with BOM, `2` UTF-16BE, `3` UTF-8. The text follows, optionally null terminated. |
+| ID3 text frames | First byte is the encoding: `0` ISO-8859-1, `1` UTF-16 with BOM, `2` UTF-16BE, `3` UTF-8. The text follows, optionally null terminated. With the encoding `1`, every string of a frame starts with its own BOM: the description and the value of a `TXXX` frame, and each value of an ID3v2.4 frame with several values. Remove each of them, not only the first one. |
 | Cover media type | Declared by the file: the type code of the `covr` data atom (13 for JPEG, 14 for PNG), or the MIME type of the `APIC` frame (treat `image/jpg` as `image/jpeg`). The declared type is trusted and exposed as the `type` of the cover. A wrong declaration is an authoring error. |
 | `APIC` | Ignore the frames whose MIME type is `-->`: their payload is a URL, not an embedded picture. Among the remaining ones, prefer the picture of type 3 (front cover), otherwise the first one. |
 | `chpl` | Version (1 byte), flags (3 bytes), 4 reserved bytes when the version is 1, chapter count (1 byte). Then for each chapter: start (64-bit big endian, in units of 100 ns), title length (1 byte), title (UTF-8). |
@@ -184,7 +207,8 @@ Reading policy:
 | Per-chapter artwork and URLs | No slot in the manifest. |
 | ID3v1 genres (`gnre`, references in `TCON`) | The ID3v1 list holds music genres. Its few spoken word entries, such as "Speech" and "Audiobook", do not describe the book. |
 | Linked covers (`APIC` with the MIME type `-->`) | The picture is behind a URL instead of being embedded. Fetching it would add a network request to the parsing. |
-| Copyright, lyrics, explicit rating, media kind (`cprt`, `©lyr`, `rtng`, `stik`) | No matching metadata field. |
+| Copyright, lyrics, explicit rating, media kind (`cprt`, `TCOP`, `©lyr`, `rtng`, `stik`) | No matching metadata field. |
+| Author atoms (`©aut`, `auth`) | None of the tools named here writes them, and the mutagen issue lists them only as an optional extra. `©aut` is mostly a QuickTime user data atom and `auth` a 3GPP box, both outside `ilst`. |
 | DRM flag | A separate feature. |
 | MP4 audio track language | Not read the same way everywhere. A file encoded by Apple's encoder carries the legacy QuickTime language code 0, which ffprobe reports as `eng` and AVFoundation as `und`, whatever the spoken language. |
 | Language names ("English") | Would need a table of language names on every platform. |
@@ -203,6 +227,10 @@ Conventions:
 - [Audiobook authoring on macOS](https://blog.mbirth.uk/2025/04/15/audiobook-authoring-on-macos.html)
 - [mutagen issue #606, audiobook tags for MP4](https://github.com/quodlibet/mutagen/issues/606)
 - [tone, audio tagger for audiobooks](https://github.com/sandreas/tone)
+- [Audiobook Builder Help](https://www.splasm.com/downloads/audiobookbuilder/Audiobook%20Builder%20Help.pdf)
+- [APLN, Introduction to audiobook metadata](https://apln.ca/introduction-to-audiobook-metadata/)
+- [Xiph.Org, Ogg Vorbis comment field recommendations](https://xiph.org/vorbis/doc/v-comment.html)
+- [OpenAudible, `AAXParser.java`](https://github.com/openaudible/openaudible/blob/master/src/main/java/org/openaudible/convert/AAXParser.java), with a tag dump of an Audible file
 
 Tool behavior:
 
@@ -224,10 +252,12 @@ What each convention source supports:
 | Mapping | Supported by |
 |---|---|
 | Title from the album, then the title | Audiobookshelf, Plex Audiobook Guide, beets-audible, Audiobook authoring on macOS |
-| Author from the album artist | Plex Audiobook Guide, beets-audible, Audiobook authoring on macOS. Audiobookshelf reads the artist first. |
-| Artist written as "Author, Narrator" | Plex Audiobook Guide, beets-audible |
+| Author from the artist | Audiobookshelf (reads the artist first, writes the author to both tags), tone, Audiobook authoring on macOS, APLN guidelines, mutagen issue, Vorbis comment recommendations, Audible files (as dumped by OpenAudible) |
+| Narrator in the album artist | Audiobook Builder by default, APLN guidelines |
+| Artist written as the album artist followed by `, ` and the narrators | Plex Audiobook Guide, beets-audible |
 | Narrator from the composer | Audiobookshelf, Plex Audiobook Guide, beets-audible, Audiobook authoring on macOS, mutagen issue |
 | Narrator from `©nrt` | Mp3tag, mutagen issue |
+| Narrator from `PERFORMER` | Vorbis comment recommendations |
 | Narrator from `TXXX:NARRATOR`, description from `TXXX:DESCRIPTION` | Mp3tag, which writes the fields without an ID3 frame as `TXXX:<field>`. Audiobookshelf reads the description one. |
 | Series from the movement tags | Plex Audiobook Guide, beets-audible, mutagen issue, tone. Audiobookshelf lists them, but ffprobe, which it reads tags with, did not surface `©mvn` or `MVNM` in our tests. |
 | Series from `SERIES` and `SERIES-PART` | Audiobookshelf, Plex Audiobook Guide, beets-audible |
